@@ -1,28 +1,37 @@
 # StreamMuxer
 
-A native macOS desktop app to inspect streams from MKV/MP4 files and remux selected streams into a new output file.
+A native macOS desktop app to inspect, remux and transcode media files, powered by FFmpeg/FFprobe.
+
+![StreamMuxer](docs/img/screenshot.png)
 
 ## Project Home
 
-StreamMuxer is designed for quick, practical media stream operations:
+StreamMuxer offers FFmpeg's power through a native UI, without requiring the user to write FFmpeg commands:
 
 - Drag and drop one or more files (`.mkv`, `.mp4`, `.mov`)
 - Inspect all streams grouped by source file
-- Expand stream rows to see quality/technical metadata
-- Select streams and remux into a new container
+- Per-stream decision: **Copy / Transcode / Discard**
+- Quality-oriented video transcoding (H.264 / HEVC / AV1, software or VideoToolbox hardware)
+- Audio transcoding (AAC, Opus, AC-3, E-AC-3, FLAC, ALAC — whatever the local build supports)
 - Keep output ordering as: **video -> audio -> subtitles -> other**
 
 ## Features
 
 - Native SwiftUI macOS app (`macOS 13+`)
-- Stream probing with `ffprobe`
-- Remuxing with `ffmpeg` (`-c copy`)
-- Export progress bar with live percentage
-- Per-row expandable stream details
-- Better quality hints for video (bitrate, profile/level, color metadata, SAR/DAR, refs, B-frames, and more)
+- FFmpeg/FFprobe detection with startup environment check (version + encoder scan)
+- Dynamic encoder detection: only codecs actually available in the local FFmpeg build are offered (including `h264_videotoolbox` / `hevc_videotoolbox`)
+- Stream probing with `ffprobe` (JSON), including container info, chapters and default/forced disposition
+- Per-stream copy/transcode/discard with quality-based controls (Higher quality / Balanced / Smaller file) and encoder speed presets
+- Container compatibility validation (e.g. PGS subtitles into MP4 are rejected; text subtitles auto-convert to `mov_text`)
+- MKV / MP4 / MOV output
+- FFmpeg command preview (transparency/debugging) — execution always uses structured `Process` arguments, never a shell string
+- Structured progress via `-progress pipe:1`: percentage, processed time, speed, fps and ETA
+- Cancellation of a running export (partial output is cleaned up)
+- Full FFmpeg log accessible from the UI ("Show FFmpeg Log")
+- Per-row expandable stream details (bitrate, profile/level, color metadata, SAR/DAR, refs, B-frames, and more)
 - Default output suggestion based on source file:
   - same folder
-  - `<original_name>_conf.<original_extension>`
+  - `<original_name>_conf.<selected_extension>`
 
 ## Requirements
 
@@ -43,13 +52,23 @@ swift run StreamMuxer
 
 You can also open the folder in Xcode and run the `StreamMuxer` target.
 
+To build a double-clickable `StreamMuxer.app`:
+
+```bash
+scripts/make-app.sh
+open dist/StreamMuxer.app
+```
+
+See [Setup and Distribution](docs/SETUP_AND_DISTRIBUTION.md) for details (including embedding ffmpeg in the bundle).
+
 ## Usage
 
 1. Add files via drag-and-drop or the file picker.
-2. Wait for stream analysis to complete.
-3. Select desired streams.
-4. Review output path (auto-suggested, editable).
-5. Export to remux streams into a new file.
+2. Wait for stream analysis to complete. All streams default to **Copy** (nothing is modified unless you say so).
+3. Set each stream to Copy, Transcode (choose codec, encoder and quality) or Discard.
+4. Pick the output container (MKV/MP4/MOV) and review the output path (auto-suggested, editable).
+5. Optionally inspect the generated FFmpeg command.
+6. Export — watch progress/speed/ETA, cancel anytime.
 
 ## Output Mapping Rules
 
@@ -78,8 +97,8 @@ If not embedded, the app falls back to system paths.
 StreamMuxer/
   Sources/StreamMuxer/
     App/        # app entry + main views/view model
-    Models/     # media file/stream/export models
-    Services/   # ffprobe + ffmpeg integration
+    Models/     # media file/stream models, capabilities, per-stream settings, export session
+    Services/   # ffprobe/ffmpeg integration: locator, capability scanner, command builder, runner
     Views/      # UI components
     Resources/  # runtime resources
 ```

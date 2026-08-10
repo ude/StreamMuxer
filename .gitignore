@@ -5,3 +5,4 @@ Packages/
 DerivedData/
 *.xcodeproj/xcuserdata/
 *.xcworkspace/xcuserdata/
+dist/

@@ -3,32 +3,82 @@ import AppKit
 import UniformTypeIdentifiers
 
 struct ExportPanelView: View {
-    let selectedStreamIds: Set<String>
-    @Binding var selectedFormat: OutputFormat
-    @Binding var outputURL: URL?
-    let isExporting: Bool
-    let exportProgress: Double?
-    let exportError: String?
-    let onExport: () -> Void
-    let selectedStreamCount: Int
+    @ObservedObject var viewModel: StreamMuxerViewModel
     @State private var manualOutputPath: String = ""
-    
+    @State private var showCommandPreview = false
+
+    private var outputURL: URL? {
+        viewModel.exportOutputURL
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("Export")
-                .font(.headline)
-            
-            Text("\(selectedStreamCount) stream(s) selected")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            
-            Picker("Format", selection: $selectedFormat) {
-                ForEach(OutputFormat.allCases, id: \.self) { format in
-                    Text(format.rawValue).tag(format)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                Text("Export")
+                    .font(.headline)
+
+                Text("\(viewModel.includedStreams.count) stream(s) included")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
+                Picker("Format", selection: $viewModel.exportFormat) {
+                    ForEach(OutputFormat.allCases, id: \.self) { format in
+                        Text(format.rawValue).tag(format)
+                    }
                 }
+                .pickerStyle(.segmented)
+                .disabled(viewModel.isExporting)
+
+                outputSection
+
+                if let issue = viewModel.configurationIssue {
+                    Label(issue, systemImage: "exclamationmark.triangle.fill")
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                }
+
+                if let preview = viewModel.commandPreview {
+                    commandPreviewSection(preview)
+                }
+
+                if viewModel.isExporting {
+                    progressSection
+                }
+
+                if let status = viewModel.statusMessage, !viewModel.isExporting {
+                    Label(status, systemImage: "checkmark.circle")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
+                if viewModel.ffmpegLog != nil, !viewModel.isExporting {
+                    Button("Show FFmpeg Log") {
+                        viewModel.showLog = true
+                    }
+                    .controlSize(.small)
+                }
+
+                Spacer(minLength: 8)
+
+                exportButton
+
+                ffmpegInfoFooter
             }
-            .pickerStyle(.segmented)
-            
+            .padding()
+        }
+        .frame(maxHeight: .infinity, alignment: .top)
+        .onAppear {
+            manualOutputPath = outputURL?.path ?? ""
+        }
+        .onChange(of: viewModel.exportOutputURL) { newValue in
+            manualOutputPath = newValue?.path ?? ""
+        }
+    }
+
+    // MARK: - Output
+
+    private var outputSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text("Output:")
                     .font(.subheadline)
@@ -43,74 +93,180 @@ struct ExportPanelView: View {
 
             TextField("Write output path…", text: $manualOutputPath)
                 .textFieldStyle(.roundedBorder)
-                .disabled(isExporting)
-                .onSubmit {
+                .disabled(viewModel.isExporting)
+                .onSubmit { applyManualOutputPath() }
+
+            HStack {
+                Button("Use typed path") {
                     applyManualOutputPath()
                 }
+                .disabled(viewModel.isExporting || manualOutputPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
 
-            Button("Use typed path") {
-                applyManualOutputPath()
-            }
-            .disabled(isExporting || manualOutputPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            
-            Button("Choose output file…") {
-                chooseOutputFile()
-            }
-            .disabled(isExporting)
-
-            if isExporting {
-                VStack(alignment: .leading, spacing: 6) {
-                    if let progress = exportProgress {
-                        ProgressView(value: progress, total: 1)
-                        Text("Exporting… \(Int(progress * 100))%")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    } else {
-                        ProgressView()
-                        Text("Exporting…")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
+                Button("Choose…") {
+                    chooseOutputFile()
                 }
+                .disabled(viewModel.isExporting)
             }
-            
-            Spacer()
-            
-            Button(action: onExport) {
-                if isExporting {
-                    Text("Exporting…")
-                        .frame(maxWidth: .infinity)
-                } else {
-                    Text("Export")
-                        .frame(maxWidth: .infinity)
-                }
-            }
-            .disabled(selectedStreamCount == 0 || outputURL == nil || isExporting)
-            .buttonStyle(.borderedProminent)
-        }
-        .padding()
-        .frame(maxHeight: .infinity, alignment: .top)
-        .onAppear {
-            manualOutputPath = outputURL?.path ?? ""
-        }
-        .onChange(of: outputURL) { newValue in
-            manualOutputPath = newValue?.path ?? ""
+            .controlSize(.small)
         }
     }
-    
+
+    // MARK: - Command preview
+
+    private func commandPreviewSection(_ preview: String) -> some View {
+        DisclosureGroup("FFmpeg command", isExpanded: $showCommandPreview) {
+            VStack(alignment: .trailing, spacing: 4) {
+                ScrollView([.vertical, .horizontal]) {
+                    Text(preview)
+                        .font(.system(.caption2, design: .monospaced))
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(height: 140)
+                Button("Copy") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(preview.replacingOccurrences(of: " \\\n  ", with: " "), forType: .string)
+                }
+                .controlSize(.small)
+            }
+        }
+        .font(.subheadline)
+    }
+
+    // MARK: - Progress
+
+    private var progressSection: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            let progress = viewModel.exportProgress
+            if let fraction = progress?.fraction {
+                ProgressView(value: fraction, total: 1)
+                Text("Encoding… \(Int(fraction * 100))%")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else {
+                ProgressView()
+                Text("Encoding…")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            if let progress {
+                if let out = progress.outTimeSeconds, let total = progress.totalDurationSeconds {
+                    Text("\(TimeFormat.hms(out)) / \(TimeFormat.hms(total))")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+                HStack(spacing: 8) {
+                    if let speed = progress.speed {
+                        Text(String(format: "%.2gx", speed))
+                    }
+                    if let fps = progress.fps, fps > 0 {
+                        Text(String(format: "%.0f fps", fps))
+                    }
+                    if let eta = progress.etaSeconds {
+                        Text("ETA \(TimeFormat.brief(eta))")
+                    }
+                }
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+            }
+            Button("Cancel") {
+                viewModel.cancelExport()
+            }
+            .controlSize(.small)
+        }
+    }
+
+    // MARK: - Export button
+
+    private var exportButton: some View {
+        Button {
+            viewModel.export()
+        } label: {
+            Text(viewModel.isExporting ? "Exporting…" : "Export")
+                .frame(maxWidth: .infinity)
+        }
+        .disabled(!viewModel.canExport)
+        .buttonStyle(.borderedProminent)
+    }
+
+    // MARK: - FFmpeg info
+
+    @ViewBuilder
+    private var ffmpegInfoFooter: some View {
+        Divider()
+        if let capabilities = viewModel.capabilities {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("FFmpeg \(capabilities.shortVersion)\(capabilities.hasVideoToolbox ? " · VideoToolbox" : "")")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                Text(capabilities.ffmpegPath)
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Text("\(capabilities.availableVideoEncoders.count) video / \(capabilities.availableAudioEncoders.count) audio encoders usable")
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+                tempDirectoryInfo
+            }
+        } else if let error = viewModel.capabilitiesError {
+            Label(error, systemImage: "exclamationmark.triangle.fill")
+                .font(.caption2)
+                .foregroundStyle(.red)
+        } else {
+            HStack(spacing: 6) {
+                ProgressView()
+                    .scaleEffect(0.5)
+                Text("Checking FFmpeg…")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var tempDirectoryInfo: some View {
+        if let status = viewModel.tempDirectoryStatus {
+            HStack(spacing: 4) {
+                Text("Temp: \(status.path) (\(status.source.displayName))")
+                    .font(.caption2)
+                    .foregroundStyle(status.warning == nil ? AnyShapeStyle(.tertiary) : AnyShapeStyle(Color.orange))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Button("Change…") {
+                    TempDirectoryPicker.present { url in
+                        viewModel.chooseTempDirectory(url)
+                    }
+                }
+                .buttonStyle(.link)
+                .font(.caption2)
+                if status.source == .userChosen {
+                    Button("Reset") {
+                        viewModel.resetTempDirectory()
+                    }
+                    .buttonStyle(.link)
+                    .font(.caption2)
+                }
+            }
+        }
+    }
+
+    // MARK: - Actions
+
     private func chooseOutputFile() {
         let panel = NSSavePanel()
-        if selectedFormat == .mp4 {
+        switch viewModel.exportFormat {
+        case .mp4:
             panel.allowedContentTypes = [.mpeg4Movie]
-        } else if let mkv = UTType(filenameExtension: "mkv") {
-            panel.allowedContentTypes = [mkv]
-        } else {
-            panel.allowedContentTypes = [.data]
+        case .mov:
+            panel.allowedContentTypes = [.quickTimeMovie]
+        case .mkv:
+            panel.allowedContentTypes = [UTType(filenameExtension: "mkv") ?? .data]
         }
         panel.canSelectHiddenExtension = true
         panel.isExtensionHidden = false
         panel.showsTagField = false
-        panel.nameFieldStringValue = outputURL?.lastPathComponent ?? "output.\(selectedFormat.fileExtension)"
+        panel.nameFieldStringValue = outputURL?.lastPathComponent ?? "output.\(viewModel.exportFormat.fileExtension)"
         panel.canCreateDirectories = true
         if let current = outputURL {
             panel.directoryURL = current.deletingLastPathComponent()
@@ -118,11 +274,11 @@ struct ExportPanelView: View {
         if let window = NSApplication.shared.keyWindow {
             panel.beginSheetModal(for: window) { response in
                 if response == .OK, let url = panel.url {
-                    outputURL = url
+                    viewModel.setExportOutputURL(url, userInitiated: true)
                 }
             }
         } else if panel.runModal() == .OK, let url = panel.url {
-            outputURL = url
+            viewModel.setExportOutputURL(url, userInitiated: true)
         }
     }
 
@@ -130,6 +286,6 @@ struct ExportPanelView: View {
         let trimmed = manualOutputPath.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         let expanded = (trimmed as NSString).expandingTildeInPath
-        outputURL = URL(fileURLWithPath: expanded)
+        viewModel.setExportOutputURL(URL(fileURLWithPath: expanded), userInitiated: true)
     }
 }

@@ -49,7 +49,9 @@ struct MediaStream: Identifiable, Hashable {
     let hasBFrames: Int?
     let refs: Int?
     let codecTagString: String?
-    
+    var isDefault: Bool = false
+    var isForced: Bool = false
+
     var displayLabel: String {
         var parts: [String] = ["#\(index)", type.displayName, codec]
         if let lang = language, !lang.isEmpty, lang != "und" {
@@ -80,7 +82,7 @@ struct MediaStream: Identifiable, Hashable {
             if let channels { parts.append("\(channels)ch") }
             if let channelLayout, !channelLayout.isEmpty { parts.append(channelLayout) }
             if let sampleRateHz { parts.append(prettySampleRate(sampleRateHz)) }
-            if let bitDepth { parts.append("\(bitDepth)-bit") }
+            if let bitDepth, bitDepth > 0 { parts.append("\(bitDepth)-bit") }
             if let bitrate = prettyBitRate { parts.append("BR \(bitrate)") }
             return parts.joined(separator: " · ")
         case .subtitle:
@@ -146,6 +148,12 @@ struct MediaStream: Identifiable, Hashable {
             var rows: [String] = []
             if !languageText.isEmpty { rows.append(languageText) }
             if let title, !title.isEmpty { rows.append(title) }
+            if isDefault || isForced {
+                var flags: [String] = []
+                if isDefault { flags.append("default") }
+                if isForced { flags.append("forced") }
+                rows.append("disposition: \(flags.joined(separator: ", "))")
+            }
             return rows
         case .other:
             var rows: [String] = []

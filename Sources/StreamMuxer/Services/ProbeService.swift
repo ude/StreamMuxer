@@ -3,6 +3,10 @@ import Foundation
 struct ProbeResult {
     let streams: [MediaStream]
     let durationSeconds: Double?
+    let formatName: String?
+    let sizeBytes: Int64?
+    let bitRate: Int?
+    let chapterCount: Int
 }
 
 struct ProbeService {
@@ -28,6 +32,7 @@ struct ProbeService {
             "-v", "error",
             "-show_format",
             "-show_streams",
+            "-show_chapters",
             "-print_format", "json",
             url.path
         ]
@@ -35,6 +40,7 @@ struct ProbeService {
         let errPipe = Pipe()
         process.standardOutput = outPipe
         process.standardError = errPipe
+        process.standardInput = FileHandle.nullDevice
         try process.run()
         process.waitUntilExit()
         
@@ -59,7 +65,18 @@ struct ProbeService {
         }
         let formatJson = json["format"] as? [String: Any]
         let durationSeconds = parseDurationSeconds(from: formatJson)
-        return ProbeResult(streams: result, durationSeconds: durationSeconds)
+        let formatName = formatJson?["format_name"] as? String
+        let sizeBytes = parseInt(formatJson?["size"]).map(Int64.init)
+        let bitRate = parseInt(formatJson?["bit_rate"])
+        let chapterCount = (json["chapters"] as? [[String: Any]])?.count ?? 0
+        return ProbeResult(
+            streams: result,
+            durationSeconds: durationSeconds,
+            formatName: formatName,
+            sizeBytes: sizeBytes,
+            bitRate: bitRate,
+            chapterCount: chapterCount
+        )
     }
     
     private func parseStream(_ dict: [String: Any], fileId: String, index: Int) -> MediaStream? {
@@ -102,6 +119,9 @@ struct ProbeService {
         let hasBFrames = dict["has_b_frames"] as? Int
         let refs = dict["refs"] as? Int
         let codecTagString = dict["codec_tag_string"] as? String
+        let disposition = dict["disposition"] as? [String: Any]
+        let isDefault = (disposition?["default"] as? Int) == 1
+        let isForced = (disposition?["forced"] as? Int) == 1
         let streamIndex = dict["index"] as? Int ?? index
         let id = "\(fileId)-\(streamIndex)"
         return MediaStream(
@@ -136,7 +156,9 @@ struct ProbeService {
             codedHeight: codedHeight,
             hasBFrames: hasBFrames,
             refs: refs,
-            codecTagString: codecTagString
+            codecTagString: codecTagString,
+            isDefault: isDefault,
+            isForced: isForced
         )
     }
 

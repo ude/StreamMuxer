@@ -19,7 +19,7 @@ struct DropZoneView: View {
                 Image(systemName: "film.stack")
                     .font(.system(size: 36))
                     .foregroundStyle(.secondary)
-                Text("Drag MKV or MP4 files here")
+                Text("Drag MKV, MP4 or MOV files here")
                     .font(.headline)
                     .foregroundStyle(.secondary)
                 Text("Or add more files anytime")

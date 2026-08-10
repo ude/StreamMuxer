@@ -7,6 +7,28 @@ swift build
 swift run StreamMuxer
 ```
 
+## Building a double-clickable app
+
+```bash
+scripts/make-app.sh
+```
+
+This builds the release binary and assembles `dist/StreamMuxer.app` (Info.plist + ad-hoc code signature). Launch it from Finder or with:
+
+```bash
+open dist/StreamMuxer.app
+```
+
+To also embed the local `ffmpeg`/`ffprobe` binaries inside the bundle:
+
+```bash
+scripts/make-app.sh --bundle-ffmpeg
+```
+
+Note: Homebrew ffmpeg links against Homebrew dylibs, so embedded copies only work on machines with those libraries installed. For a truly standalone `.app`, embed static ffmpeg builds instead.
+
+The app is ad-hoc signed, which is enough to run it locally. Distributing it to other machines requires a Developer ID signature + notarization.
+
 ## Binary Dependencies
 
 StreamMuxer expects `ffprobe` and `ffmpeg`.
